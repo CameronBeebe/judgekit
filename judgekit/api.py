@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, Optional, Protocol, Union, List
@@ -102,6 +103,15 @@ def _render_prompt_text(prompt: JudgePrompt) -> str:
     return "\n\n".join(render_prompt_segments(prompt))
 
 
+def _probability(value: Any) -> Optional[float]:
+    # bool is an int subclass, and clamping NaN can silently turn it into 1.0.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not 0 <= value <= 1 or not math.isfinite(value):
+        return None
+    return float(value)
+
+
 def _parse_llm_json(text: str) -> Dict[str, Any]:
     # Find first and last brace to reduce chance of trailing text
     first = text.find("{")
@@ -121,9 +131,12 @@ class Judge:
         redactor: Optional[Callable[[JudgePrompt], JudgePrompt]] = None,
         heuristic_fallback: Optional["HeuristicJudge"] = None,
     ) -> None:
+        threshold_value = _probability(threshold)
+        if threshold_value is None:
+            raise ValueError("threshold must be a finite number in [0, 1]")
         self._llm_callable = llm_callable
         self._default_criteria = default_criteria
-        self._threshold = threshold
+        self._threshold = threshold_value
         self._hooks = hooks or {}
         self._redactor = redactor
         self._heuristic_fallback = heuristic_fallback
@@ -259,70 +272,58 @@ class Judge:
         if hook := self._hooks.get("on_llm_finish"):
             hook(prompt, raw, llm_ms, {})
 
-        # First attempt: interpret raw object directly (dict or JSON string)
-        result = self._result_from_llm_dict(raw, criteria)
+        # Provider envelopes and direct mock/adapter returns use the same schema.
+        payload = raw.get("text") if isinstance(raw, dict) and "score" not in raw else raw
+        result = self._result_from_llm_dict(payload, criteria)
         if result is not None:
-            if hook := self._hooks.get("on_item_finish"):
-                hook(None, result, {"stage": "llm_result"})
-            return result
-
-        # Retry once by parsing the "text" field (or raw string) as JSON
-        text_out = raw if isinstance(raw, str) else raw.get("text") if isinstance(raw, dict) else None
-        if text_out:
-            try:
-                parsed = _parse_llm_json(text_out)
-                result = self._result_from_llm_dict(parsed, criteria)
-                if result is not None:
-                    result.details["retries"] = 1
-                    return result
-            except Exception:
-                pass
-
-        # Fallback to heuristic if available
-        if self._heuristic_fallback is not None:
-            heuristic_start = time.time()
-            hres = self._heuristic_fallback.evaluate(candidate, criteria, reference)
-            if hook := self._hooks.get("on_heuristic_finish"):
-                hook(candidate, hres, int((time.time() - heuristic_start) * 1000), {})
-            hres.details["error"] = "llm_parse_failure"
-            hres.details["retries"] = 1
-            if hook := self._hooks.get("on_item_finish"):
-                hook(None, hres, {"stage": "heuristic_result"})
-            return hres
-
-        # Last resort error when no heuristic fallback is configured
-        return JudgeResult(
-            rationale="LLM output could not be parsed and no heuristic fallback configured.",
-            score=0.0,
-            passed=False,
-            details={"error": "llm_parse_failure", "retries": 1},
-        )
+            model_id = raw.get("model_id") if isinstance(raw, dict) else None
+            if isinstance(model_id, str):
+                result.details["model_id"] = model_id
+            stage = "llm_result"
+        else:
+            details = {
+                "criteria": criteria.name,
+                "criteria_version": criteria.version,
+                "evaluation_status": "abstained",
+                "error": "llm_parse_failure",
+                "retries": 0,
+            }
+            if self._heuristic_fallback is not None:
+                heuristic_start = time.time()
+                hres = self._heuristic_fallback.evaluate(candidate, criteria, reference)
+                if hook := self._hooks.get("on_heuristic_finish"):
+                    hook(candidate, hres, int((time.time() - heuristic_start) * 1000), {})
+                details.update(heuristic=True, diagnostic_score=hres.score, diagnostic_rationale=hres.rationale)
+            result = JudgeResult(
+                rationale="No valid model score. A heuristic, if present, is diagnostic only.",
+                score=0.0, passed=False, details=details,
+            )
+            stage = "abstained"
+        if hook := self._hooks.get("on_item_finish"):
+            hook(None, result, {"stage": stage})
+        return result
 
     def _result_from_llm_dict(self, raw: Any, criteria: Criteria) -> Optional[JudgeResult]:
         try:
-            obj = raw
-            if isinstance(raw, str):
-                obj = _parse_llm_json(raw)
-            if not isinstance(obj, dict):
-                return None
-            rationale = obj.get("rationale")
-            score = obj.get("score")
-            subscores = obj.get("subscores")
-            if not isinstance(rationale, str):
-                return None
-            if not isinstance(score, (int, float)):
-                return None
-            score_float = float(score)
-            score_float = max(0.0, min(1.0, score_float))
-            passed = score_float >= self._threshold
-            return JudgeResult(
-                rationale=rationale,
-                score=score_float,
-                passed=passed,
-                subscores=subscores if isinstance(subscores, dict) else None,
-                details={"criteria": criteria.name, "criteria_version": criteria.version},
-            )
-        except Exception:
+            obj = _parse_llm_json(raw) if isinstance(raw, str) else raw
+        except ValueError:
             return None
-
-
+        if not isinstance(obj, dict):
+            return None
+        rationale = obj.get("rationale")
+        score = _probability(obj.get("score"))
+        subscores = obj.get("subscores")
+        if not isinstance(rationale, str) or score is None:
+            return None
+        if subscores is not None:
+            if not isinstance(subscores, dict) or any(
+                not isinstance(key, str) or _probability(value) is None for key, value in subscores.items()
+            ):
+                return None
+        return JudgeResult(
+            rationale=rationale,
+            score=score,
+            passed=score >= self._threshold,
+            subscores=subscores,
+            details={"criteria": criteria.name, "criteria_version": criteria.version, "evaluation_status": "scored"},
+        )

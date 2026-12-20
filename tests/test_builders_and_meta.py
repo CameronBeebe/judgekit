@@ -11,7 +11,7 @@ def test_registry_presets_listable():
 
 
 def test_create_judge_from_preset():
-    j = create_judge("BalancedEssay", verbose=False)
+    j = create_judge("BalancedEssay", verbose=False, llm_callable=lambda p, c: {"rationale": "local", "score": .8})
     res = j.evaluate(candidate="A short argument with clarity and some evidence.", description="desc")
     assert 0.0 <= res.score <= 1.0
 
@@ -39,13 +39,13 @@ def test_meta_judge_on_rubric(monkeypatch):
         }
 
     monkeypatch.setattr(builders, "call_xai_with_retries", fake_call_xai_with_retries)
-    j = create_judge("My Custom Rubric", verbose=False)
+    j = create_judge("My Custom Rubric", verbose=False, llm_callable=lambda p, c: {"rationale": "local", "score": .8})
 
     # Now meta-judge the rubric text with a preset judge
     reg = default_registry()
     assert reg.get("BalancedEssay") is not None
     rubric_text = j.default_criteria.template
-    meta = create_judge("BalancedEssay", verbose=False)
+    meta = create_judge("BalancedEssay", verbose=False, llm_callable=lambda p, c: {"rationale": "local", "score": .8})
     res = meta.evaluate(candidate=rubric_text, description="Evaluate rubric quality.", context="")
     assert isinstance(res.rationale, str)
     assert 0.0 <= res.score <= 1.0

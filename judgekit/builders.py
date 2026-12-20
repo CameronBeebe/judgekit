@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Optional, Union, List
 
-from .api import Criteria, Judge
+from .api import AsyncLLMCallable, Criteria, Judge, LLMCallable
 from .heuristics import HeuristicJudge
 from .adapters import OpenAICompatAdapter
 from .registry import default_registry, CriteriaRegistry
@@ -67,11 +67,13 @@ def create_judge(
     threshold: float = 0.6,
     verbose: bool = True,
     registry: Optional[CriteriaRegistry] = None,
+    llm_callable: Optional[Union[LLMCallable, AsyncLLMCallable]] = None,
 ) -> Judge:
     """
     Create a Judge from a Criteria object or a name/phrase.
     - If `criteria` is a string: lookup preset in registry, else generate via LLM from the phrase.
-    - Uses xAI adapter with XAI_API_KEY and base URL (default https://api.x.ai/v1).
+    - With no injected judge callable, uses the xAI adapter and XAI_API_KEY.
+    - For fully offline evaluation, supply a Criteria or preset and a local callable.
     """
     reg = registry or default_registry()
     crit: Criteria
@@ -86,11 +88,12 @@ def create_judge(
         else:
             crit = generate_criteria_from_phrase(criteria, verbose=verbose)
 
-    # Initialize Laminar if available
-    init_laminar_from_env()
-    adapter = OpenAICompatAdapter(model=model or None or "grok-3-mini", api_key=None, base_url=base_url)
+    if llm_callable is None:
+        init_laminar_from_env()
+        llm_callable = OpenAICompatAdapter(model=model or "grok-3-mini", api_key=None, base_url=base_url)
     hooks = console_hooks(verbose=verbose)
-    return Judge(llm_callable=adapter, default_criteria=crit, threshold=threshold, hooks=hooks, heuristic_fallback=HeuristicJudge())
+    return Judge(llm_callable=llm_callable, default_criteria=crit, threshold=threshold,
+                 hooks=hooks, heuristic_fallback=HeuristicJudge())
 
 def refine_criteria(
     criteria: Criteria,

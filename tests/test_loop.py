@@ -120,3 +120,37 @@ def test_run_loop_uses_meta_feedback_and_refinement(monkeypatch, tmp_path: Path)
     assert len(contents) == 2
 
 
+
+
+def test_loop_does_not_count_an_abstention_at_zero_threshold(monkeypatch, tmp_path):
+    import json
+    from judgekit import Criteria, Judge
+
+    judge = Judge(lambda p, c: {"rationale": "invalid", "score": True},
+                  Criteria("x", ["d"], {}, "criterion"), threshold=0)
+    monkeypatch.setattr(loop_mod, "create_judge", lambda *a, **k: judge)
+    monkeypatch.setattr(loop_mod, "_generate_candidate", lambda *a, **k: "answer")
+    out = tmp_path / "trace.jsonl"
+    loop_mod.run_loop(criteria="x", agent_prompt="", context="", max_iterations=2,
+                      recursion_limit=1, pass_threshold=0, model=None, base_url=None,
+                      verbose=False, log_jsonl=str(out))
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len(rows) == 2
+    assert all(not row["passed"] and row["evaluation_status"] == "abstained" for row in rows)
+
+
+def test_loop_threshold_cannot_be_overridden_by_the_judge_boolean(monkeypatch, tmp_path):
+    import json
+    from judgekit import Criteria, Judge
+
+    judge = Judge(lambda p, c: {"rationale": "valid", "score": .65},
+                  Criteria("x", ["d"], {}, "criterion"), threshold=.6)
+    monkeypatch.setattr(loop_mod, "create_judge", lambda *a, **k: judge)
+    monkeypatch.setattr(loop_mod, "_generate_candidate", lambda *a, **k: "answer")
+    out = tmp_path / "trace.jsonl"
+    loop_mod.run_loop(criteria="x", agent_prompt="", context="", max_iterations=1,
+                      recursion_limit=1, pass_threshold=.7, model=None, base_url=None,
+                      verbose=False, log_jsonl=str(out))
+    row = json.loads(out.read_text())
+    assert row["evaluation_status"] == "scored"
+    assert row["passed"] is False

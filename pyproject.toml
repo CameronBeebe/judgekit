@@ -10,17 +10,19 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "JudgeKit Authors" }]
-dependencies = [
-  "openai>=1.30.0",
-  "lmnr[all]>=0.7.19",
-  "dspy-ai>=2.5.0",
-]
+dependencies = []
 keywords = ["evaluation", "LLM", "tracing", "observability", "heuristics"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
 ]
+
+[project.optional-dependencies]
+provider = ["openai>=1.30.0"]
+tracing = ["lmnr[all]>=0.7.19"]
+dspy = ["dspy-ai>=2.5.0"]
+test = ["pytest>=7,<10"]
 
 [tool.setuptools.packages.find]
 include = ["judgekit*"]

@@ -59,3 +59,43 @@ def test_evaluate_async_heuristic_fallback_on_parse_failure():
 
 
 
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True, False, -.01, 1.01, "0.91", None])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_bad_adapter_score_abstains_instead_of_clamping(value, wrapped):
+    import json
+    answer = {"score": value, "rationale": "fixture"}
+    raw = {"text": json.dumps(answer), "model_id": "test-provider"} if wrapped else answer
+    events = []
+    judge = Judge(lambda p, c: raw, _make_criteria(), threshold=0,
+                  hooks={"on_item_finish": lambda _, res, meta: events.append(meta["stage"])})
+    result = judge.evaluate("answer", "test")
+    assert result.details["evaluation_status"] == "abstained"
+    assert result.passed is False
+    assert result.score == 0.0
+    assert events == ["abstained"]
+
+
+def test_a_valid_zero_is_not_an_abstention_and_preserves_provider_identity():
+    judge = Judge(lambda p, c: {"text": '{"score":0,"rationale":"valid"}', "model_id": "frozen"},
+                  _make_criteria(), threshold=0)
+    result = judge.evaluate("answer", "test")
+    assert result.passed is True
+    assert result.details["evaluation_status"] == "scored"
+    assert result.details["model_id"] == "frozen"
+
+
+def test_even_a_passing_heuristic_is_not_a_passing_model_verdict():
+    from judgekit.api import JudgeResult
+
+    class PassingHeuristic:
+        def evaluate(self, *args):
+            return JudgeResult("plausible prose", .99, True)
+
+    judge = Judge(lambda p, c: "invalid", _make_criteria(), heuristic_fallback=PassingHeuristic())
+    result = judge.evaluate("wrong answer", "test")
+    assert result.details["diagnostic_score"] == .99
+    assert result.details["evaluation_status"] == "abstained"
+    assert result.score == 0.0
+    assert result.passed is False
