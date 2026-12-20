@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import List
+
+import pytest
 
 from judgekit import loop as loop_mod
 from judgekit.api import JudgeResult
@@ -120,3 +123,88 @@ def test_run_loop_uses_meta_feedback_and_refinement(monkeypatch, tmp_path: Path)
     assert len(contents) == 2
 
 
+
+
+def test_loop_does_not_count_an_abstention_at_zero_threshold(monkeypatch, tmp_path):
+    from judgekit import Criteria, Judge
+
+    judge = Judge(lambda p, c: {"rationale": "invalid", "score": True},
+                  Criteria("x", ["d"], {}, "criterion"), threshold=0)
+    monkeypatch.setattr(loop_mod, "create_judge", lambda *a, **k: judge)
+    monkeypatch.setattr(loop_mod, "_generate_candidate", lambda *a, **k: "answer")
+    out = tmp_path / "trace.jsonl"
+    loop_mod.run_loop(criteria="x", agent_prompt="", context="", max_iterations=2,
+                      recursion_limit=1, pass_threshold=0, model=None, base_url=None,
+                      verbose=False, log_jsonl=str(out))
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len(rows) == 2
+    assert all(not row["passed"] and row["evaluation_status"] == "abstained" for row in rows)
+
+
+def test_loop_threshold_cannot_be_overridden_by_the_judge_boolean(monkeypatch, tmp_path):
+    from judgekit import Criteria, Judge
+
+    judge = Judge(lambda p, c: {"rationale": "valid", "score": .65},
+                  Criteria("x", ["d"], {}, "criterion"), threshold=.6)
+    monkeypatch.setattr(loop_mod, "create_judge", lambda *a, **k: judge)
+    monkeypatch.setattr(loop_mod, "_generate_candidate", lambda *a, **k: "answer")
+    out = tmp_path / "trace.jsonl"
+    loop_mod.run_loop(criteria="x", agent_prompt="", context="", max_iterations=1,
+                      recursion_limit=1, pass_threshold=.7, model=None, base_url=None,
+                      verbose=False, log_jsonl=str(out))
+    row = json.loads(out.read_text())
+    assert row["evaluation_status"] == "scored"
+    assert row["passed"] is False
+
+@pytest.mark.parametrize(
+    ("cross_original", "cross_revised", "movement", "joint_passers"),
+    [
+        (.60, .95, "regression", ("A",)),
+        (.20, .10, "tradeoff", ()),
+        (.95, .70, "improvement", ("A", "B")),
+    ],
+)
+def test_loop_budget_does_not_certify_improvement(
+    cross_original, cross_revised, movement, joint_passers, monkeypatch, tmp_path, capsys,
+):
+    from judgekit.cli import loop_main
+
+    scores = {
+        ("1", "A"): .80, ("2", "A"): cross_revised,
+        ("1", "B"): cross_original, ("2", "B"): .90,
+    }
+    evaluated = []
+
+    class ReplayJudge:
+        def __init__(self, version):
+            self.default_criteria = DummyCriteria(version=version)
+
+        def evaluate(self, *, candidate, description, context):
+            key = self.default_criteria.version, candidate
+            evaluated.append(key)
+            score = scores[key]
+            return JudgeResult(score=score, passed=score >= .70, rationale="fixture")
+
+    judges = iter((ReplayJudge("1"), ReplayJudge("2")))
+    candidates = iter(("A", "B"))
+    monkeypatch.setattr(loop_mod, "create_judge", lambda *a, **k: next(judges))
+    monkeypatch.setattr(loop_mod, "_generate_candidate", lambda *a, **k: next(candidates))
+    monkeypatch.setattr(loop_mod, "_run_meta_judge", lambda *a, **k: DummyMetaResult("fixture"))
+    monkeypatch.setattr(loop_mod, "refine_criteria", lambda *a, **k: DummyCriteria(version="2"))
+
+    output = tmp_path / "trace.jsonl"
+    assert loop_main(["-c", "fixture", "-r", "2", "-t", ".70", "--log-jsonl", str(output)]) == 0
+    assert evaluated == [("1", "A"), ("2", "B")]
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    assert [(r["score"], r["passed"], r["criteria_version"]) for r in rows] == [
+        (.80, True, "1"), (.90, True, "2"),
+    ]
+    summary = capsys.readouterr().out
+    assert "Pass budget reached (2/2)." in summary
+    assert "No fixed-rubric comparison was run." in summary
+    assert "Success:" not in summary
+
+    old, new = cross_original - .80, .90 - cross_revised
+    identified = "regression" if max(old, new) < 0 else "improvement" if min(old, new) > 0 else "tradeoff"
+    assert identified == movement
+    assert tuple(c for c in ("A", "B") if all(scores[v, c] >= .70 for v in ("1", "2"))) == joint_passers

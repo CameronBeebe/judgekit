@@ -67,11 +67,11 @@ def _print_iteration_header():
     print("-" * 80)
 
 
-def _print_iteration_row(iteration: int, score: float, passed: bool, candidate: str):
+def _print_iteration_row(iteration: int, score: float, passed: bool, candidate: str, *, abstained: bool):
     preview = candidate.replace("\n", " ")
     if len(preview) > 60:
         preview = preview[:57] + "..."
-    result = "PASS" if passed else "FAIL"
+    result = "ABSTAIN" if abstained else "PASS" if passed else "FAIL"
     print(f"{iteration:4d} | {score:6.3f} | {result:>6} | {preview}")
 
 
@@ -88,7 +88,7 @@ def run_loop(
     verbose: bool,
     log_jsonl: Optional[str] = None,
 ) -> None:
-    judge = create_judge(criteria, model=model, base_url=base_url, verbose=verbose)
+    judge = create_judge(criteria, model=model, base_url=base_url, threshold=pass_threshold, verbose=verbose)
     feedback = ""
     passes_completed = 0
     meta_phrase = f"Rubric quality for: {judge.default_criteria.name}"
@@ -101,8 +101,9 @@ def run_loop(
     for iteration in range(1, max_iterations + 1):
         candidate = _generate_candidate(agent_prompt, context, feedback, verbose=verbose)
         result = judge.evaluate(candidate=candidate, description="Evaluate the candidate quality.", context=context)
-        passed = result.passed or (result.score >= pass_threshold)
-        _print_iteration_row(iteration, result.score, passed, candidate)
+        abstained = result.details.get("evaluation_status") == "abstained"
+        passed = not abstained and result.score >= pass_threshold
+        _print_iteration_row(iteration, result.score, passed, candidate, abstained=abstained)
         if log_jsonl:
             with open(log_jsonl, "a", encoding="utf-8") as sink:
                 sink.write(
@@ -114,6 +115,7 @@ def run_loop(
                             "passed": passed,
                             "rationale": result.rationale,
                             "criteria_version": judge.default_criteria.version,
+                            "evaluation_status": "abstained" if abstained else "scored",
                         }
                     )
                     + "\n"
@@ -123,7 +125,8 @@ def run_loop(
             passes_completed += 1
             print(f"[loop] Candidate passed ({passes_completed}/{recursion_limit}).")
             if passes_completed >= recursion_limit:
-                print("[loop] Success: recursion limit satisfied.")
+                print(f"[loop] Pass budget reached ({passes_completed}/{recursion_limit}). "
+                      "No fixed-rubric comparison was run.")
                 break
             meta_res = _run_meta_judge(
                 judge,
@@ -138,11 +141,12 @@ def run_loop(
                 refine_criteria(judge.default_criteria, feedback, phrase=judge.default_criteria.name, verbose=verbose),
                 model=model,
                 base_url=base_url,
+                threshold=pass_threshold,
                 verbose=verbose,
             )
-        else:
+        elif not abstained:
             feedback = result.rationale
     else:
-        print("[loop] Reached max iterations without satisfying recursion limit.")
+        print("[loop] Reached max iterations without reaching the pass budget.")
 
 

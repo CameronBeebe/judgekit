@@ -1,5 +1,7 @@
 import pytest
 
+pytest.importorskip("dspy")
+
 from judgekit.api import Criteria
 from judgekit.dspy_module import JudgeModule
 from judgekit.testing import make_mock_judge

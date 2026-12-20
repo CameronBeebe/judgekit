@@ -128,7 +128,7 @@ def loop_main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--agent-prompt", "-p", type=str, default="You are a persuasive agent. Produce the best response.", help="System prompt for the agent generating candidates.")
     parser.add_argument("--context", "-k", type=str, default="", help="Context passed to both agent and judge.")
     parser.add_argument("--max-iters", "-n", type=int, default=10, help="Maximum candidate iterations.")
-    parser.add_argument("--recursion-limit", "-r", type=int, default=1, help="Number of passes required (judge refinements).")
+    parser.add_argument("--recursion-limit", "-r", type=int, default=1, help="Number of passes to finish the search; grades can use different rubrics.")
     parser.add_argument("--threshold", "-t", type=float, default=0.6, help="Score threshold treated as pass.")
     parser.add_argument("--log-jsonl", type=str, default=None, help="Optional path to write iteration logs (JSONL).")
     parser.add_argument("--model", type=str, default=None, help="Override model for judge creation.")
