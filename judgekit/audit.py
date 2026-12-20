@@ -1,4 +1,4 @@
-"""Audit false acceptance on held-out task groups, rather than correlated rows."""
+"""Audit false acceptance at one prespecified look on held-out task groups."""
 from __future__ import annotations
 
 import argparse
@@ -87,13 +87,17 @@ def audit(rows, *, target_risk=.05, confidence=.95):
                    "with_unlabeled_acceptances": missing_groups,
                    "coverage": len(active) / len(groups) if groups else None},
         "risk": {"unit": "any incorrect acceptance given a task group with any acceptance",
+                 "scope": "single_prespecified_look",
                  "confidence": confidence, "target": target_risk, "upper_bound": bound,
                  "meets_target_under_sampling_assumptions": None if bound is None else bound <= target_risk},
     }
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Do not repeatedly inspect this bound and stop on a passing result.",
+    )
     parser.add_argument("jsonl", type=Path)
     parser.add_argument("--target-risk", type=float, default=.05)
     parser.add_argument("--confidence", type=float, default=.95)

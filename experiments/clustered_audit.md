@@ -25,6 +25,10 @@ upper limit is **31.23%**, not the **3.68%** you'd get from 80 independent
 tasks. At least 59 independent accepted tasks with zero errors are needed
 to put this upper limit below 5%.
 
+Use this bound at one prespecified look, not to monitor labels until you
+get a passing result. See the [exact sequential audit comparison](sequential_audit.md)
+for the size of that error and alternatives.
+
 ## When this conclusion applies
 
 The task groups must be independent and identically distributed from the
