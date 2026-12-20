@@ -125,7 +125,8 @@ def run_loop(
             passes_completed += 1
             print(f"[loop] Candidate passed ({passes_completed}/{recursion_limit}).")
             if passes_completed >= recursion_limit:
-                print("[loop] Success: recursion limit satisfied.")
+                print(f"[loop] Pass budget reached ({passes_completed}/{recursion_limit}). "
+                      "No fixed-rubric comparison was run.")
                 break
             meta_res = _run_meta_judge(
                 judge,
@@ -146,6 +147,6 @@ def run_loop(
         elif not abstained:
             feedback = result.rationale
     else:
-        print("[loop] Reached max iterations without satisfying recursion limit.")
+        print("[loop] Reached max iterations without reaching the pass budget.")
 
 
