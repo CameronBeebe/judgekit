@@ -45,12 +45,51 @@ def upper_binomial_bound(errors: int, accepted: int, confidence: float = .95):
     return hi
 
 
-def audit(rows, *, target_risk=.05, confidence=.95):
+def _partial_label_report(active, known_errors, best, *, target, confidence):
+    n = len(active)
+    missing = sorted(labels.count(None) for labels in active
+                     if False not in labels and None in labels)
+    worst_count = known_errors + len(missing)
+    worst = upper_binomial_bound(worst_count, n, confidence) if missing else best
+    min_labels = None
+    if not n:
+        status = "no_accepted_tasks"
+    elif worst <= target:
+        status = "passes_worst_case"
+        min_labels = 0
+    elif best > target:
+        status = "no_completion_can_certify"
+    else:
+        status = "labels_can_change_result"
+        # Find how many whole unresolved tasks must clear, with all new
+        # labels favorable. The cheapest tasks minimize the cost in rows.
+        lo, hi = known_errors, worst_count
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if upper_binomial_bound(mid, n, confidence) <= target:
+                lo = mid
+            else:
+                hi = mid
+        min_labels = sum(missing[:worst_count - lo])
+    return {
+        "scope": "fixed_cohort_complete_action_log",
+        "accepted_tasks": n,
+        "known_bad_tasks": known_errors,
+        "unresolved_tasks": len(missing),
+        "worst_case_bad_tasks": worst_count,
+        "worst_case_upper_bound": worst,
+        "status": status,
+        "best_case_additional_labels_to_certify": min_labels,
+    }
+
+
+def audit(rows, *, target_risk=.05, confidence=.95, partial_labels=False):
     """Each group is a task; label is whether accepting this case was correct.
 
     Group error is at least one incorrect acceptance, conditional on the
     group having any acceptance. Rows are descriptive; only the group unit
-    is eligible for a risk bound, under the sampling assumptions in the README.
+    is eligible for a risk bound. Enable partial_labels only for a frozen
+    cohort with complete action records; see experiments/clustered_audit.md.
     """
     if not 0 < target_risk < 1:
         raise ValueError("target_risk must be strictly between zero and one")
@@ -76,11 +115,12 @@ def audit(rows, *, target_risk=.05, confidence=.95):
     active = [accepted for accepted in groups.values() if accepted]
     known_errors = sum(any(label is False for label in accepted) for accepted in active)
     missing_groups = sum(any(label is None for label in accepted) for accepted in active)
-    bound = upper_binomial_bound(known_errors, len(active), confidence)
+    best = upper_binomial_bound(known_errors, len(active), confidence)
+    bound = best
     if missing_groups:
         # Missing labels cannot be treated as evidence of correct acceptance.
         bound = None
-    return {
+    report = {
         "rows": {"total": total, "accepted": row_accepts, "incorrect_acceptances": row_errors,
                  "unlabeled_acceptances": row_unlabeled},
         "groups": {"total": len(groups), "accepted": len(active), "with_incorrect_acceptance": known_errors,
@@ -91,20 +131,29 @@ def audit(rows, *, target_risk=.05, confidence=.95):
                  "confidence": confidence, "target": target_risk, "upper_bound": bound,
                  "meets_target_under_sampling_assumptions": None if bound is None else bound <= target_risk},
     }
+    if partial_labels:
+        report["partial_label_risk"] = _partial_label_report(
+            active, known_errors, best, target=target_risk, confidence=confidence,
+        )
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="Do not repeatedly inspect this bound and stop on a passing result.",
+        epilog="Do not add tasks until the bound passes. Partial-label mode only "
+               "permits revealing labels within the same frozen cohort.",
     )
     parser.add_argument("jsonl", type=Path)
     parser.add_argument("--target-risk", type=float, default=.05)
     parser.add_argument("--confidence", type=float, default=.95)
+    parser.add_argument("--partial-labels", action="store_true",
+                        help="Also bound risk under worst-case labels in a fixed, complete action log.")
     args = parser.parse_args()
     with args.jsonl.open(encoding="utf-8") as lines:
         report = audit((json.loads(s) for s in lines if s.strip()),
-                       target_risk=args.target_risk, confidence=args.confidence)
+                       target_risk=args.target_risk, confidence=args.confidence,
+                       partial_labels=args.partial_labels)
     print(json.dumps(report, indent=2, allow_nan=False))
 
 

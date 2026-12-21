@@ -45,3 +45,29 @@ which evaluates calibrated, selective judging with a retrieval option. Here
 we audit fixed accept/reject/abstain decisions and deliberately change the
 statistical unit to *tasks*; this neither implements that paper's routing
 procedure nor verifies its empirical claim.
+
+
+## Fixed tasks, incomplete labels
+
+Use `--partial-labels` **only** when the cohort, complete action log, policy,
+target and confidence are fixed in advance. It adds a report without
+changing the ordinary result. A task is unresolved when it has a missing
+accepted label and no known incorrect acceptance. For F known bad tasks
+and U unresolved tasks, every completed error count lies between F and
+F+U. The upper bound increases with this count; counting all U as bad
+therefore gives a conservative upper limit without guessing missing labels.
+
+You can reveal labels in any order and stop on this conservative pass:
+passing at any stage implies the *same* completed-data audit passes.
+That is not adding tasks until green, dropping pending actions, or
+choosing the judge on the evaluation cohort. Labels must be valid; preserve
+the same task-level sampling assumptions and acceptance-coverage report.
+
+At 120 accepted tasks, the 5% target at 95% confidence permits one bad
+task. With 119 clean and one unresolved, the worst-case bound is 3.8921%.
+If four tasks are unresolved with 1, 1, 2, and 10 missing labels, the best
+case is clearing the three cheapest tasks using four favorable labels and
+skipping the remaining ten. The reported count assumes equal per-label
+cost and is a minimum *possible* cost, not a budget guarantee. Two known
+bad tasks make certification impossible for this batch even if all the
+missing labels are favorable. That is not proof the true risk exceeds 5%.
